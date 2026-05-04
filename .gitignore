@@ -1,0 +1,82 @@
+# -----------------------------
+# PYTHON
+# -----------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+.env/
+.env.*
+
+# -----------------------------
+# ENVIRONMENT VARIABLES
+# -----------------------------
+.env
+.env.local
+.env.development
+.env.production
+
+# -----------------------------
+# DATABASE / LOCAL FILES
+# -----------------------------
+*.db
+*.sqlite3
+*.log
+
+# -----------------------------
+# FASTAPI / UVICORN
+# -----------------------------
+*.log
+uvicorn.log
+
+# -----------------------------
+# IDE / EDITOR FILES
+# -----------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# -----------------------------
+# OS FILES
+# -----------------------------
+.DS_Store
+Thumbs.db
+
+# -----------------------------
+# NGROK
+# -----------------------------
+.ngrok2/
+ngrok.log
+
+# -----------------------------
+# TEST / CACHE
+# -----------------------------
+.pytest_cache/
+.cache/
+
+# -----------------------------
+# STREAMLIT (if used later)
+# -----------------------------
+.streamlit/
+
+# -----------------------------
+# BUILD / DIST
+# -----------------------------
+build/
+dist/
+*.egg-info/
+
+# -----------------------------
+# SECRETS (VERY IMPORTANT)
+# -----------------------------
+config.py
+settings.py
+secrets.json
+
+# -----------------------------
+# JUPYTER (if any)
+# -----------------------------
+.ipynb_checkpoints/
