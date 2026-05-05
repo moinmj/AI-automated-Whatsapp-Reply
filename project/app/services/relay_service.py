@@ -1,6 +1,5 @@
 # app/services/relay_service.py
 print("🔥 RELAY FILE LOADED FROM:", __file__)
-from email.mime import text
 import re
 from datetime import datetime
 from app.database import (
@@ -10,14 +9,6 @@ from app.database import (
     clients_collection,
 )
 from app.services.whatsapp_service import send_whatsapp_message
-# -----------------------------
-# CONFIG (simple mapping)
-# -----------------------------
-DEPARTMENT_MAP = {
-    "AI": "AI Development",
-    "WEB": "Web Development",
-    "MOBILE": "Mobile App Development",
-}
 
 # -----------------------------
 # UTIL: mock sender (replace later with WhatsApp API)
@@ -48,6 +39,10 @@ def parse_command(text: str):
     """
     body = strip_cid(text).strip()
 
+    # 🔥 FIX: support slash commands
+    if body.startswith("/"):
+        body = body[1:]
+
     upper = body.upper()
 
     if upper.startswith("ACCEPT"):
@@ -57,10 +52,9 @@ def parse_command(text: str):
         return "CLOSE", None
 
     if upper.startswith("TRANSFER"):
-        # e.g. TRANSFER WEB
-        parts = upper.split()
+        parts = body.split(maxsplit=1)
         if len(parts) >= 2:
-            return "TRANSFER", parts[1]  # WEB / AI / MOBILE
+            return "TRANSFER", parts[1]   # preserves "UI/UX"
         return "TRANSFER", None
 
     return "MESSAGE", body
@@ -70,7 +64,6 @@ def parse_command(text: str):
 # CORE: handle AGENT message
 # -----------------------------
 def handle_agent_message(from_phone: str, text: str):
-    print("🔥 NEW VERSION RUNNING")
 
 
     user = users_collection.find_one({"phone": from_phone})
@@ -88,7 +81,7 @@ def handle_agent_message(from_phone: str, text: str):
             "/switch <number> → Switch chat\n"
             "/active → Current chat\n"
             "/close → Close chat\n"
-            "/help → Show this menu"
+            "/help → Show this menu\n"
             "/departments → Show available departments"
         )
 
@@ -118,7 +111,7 @@ def handle_agent_message(from_phone: str, text: str):
             conversations = list(conversations_collection.find(
                 {
                     "assigned_to": user["name"],
-                    "status": {"$in": ["open", "in_progress","closed"]}
+                    "status": {"$in": ["open", "in_progress", "closed"]}
                 }
             ).sort("last_message_at", -1))
 
@@ -126,12 +119,23 @@ def handle_agent_message(from_phone: str, text: str):
             send_whatsapp_message(from_phone, "No conversations found.")
             return
 
-        msg = "📋 Conversations:\n\n"
+        msg = "Conversations:\n\n"
 
         active_cid = user.get("active_conversation")
 
         for i, convo in enumerate(conversations, 1):
+
+            secondary = convo.get("secondary_departments")
+
+            # ✅ define first
+            secondary_text = ""
+            if secondary:
+                secondary_text = f"Secondary: {', '.join(secondary)}\n"
+
             client = clients_collection.find_one({"_id": convo["client_id"]})
+            phone = client["phone"] if client else "Unknown"
+
+            masked_phone = f"{phone[:4]}****{phone[-3:]}" if len(phone) >= 7 else phone
 
             active_marker = "🔥 ACTIVE\n" if convo["_id"] == active_cid else ""
 
@@ -139,7 +143,7 @@ def handle_agent_message(from_phone: str, text: str):
                 "open": "🟢",
                 "in_progress": "🟡",
                 "closed": "🔴"
-            }.get(convo["status"], "")
+            }.get(convo.get("status"), "")
 
             last_msg = messages_collection.find_one(
                 {"conversation_id": convo["_id"]},
@@ -149,9 +153,10 @@ def handle_agent_message(from_phone: str, text: str):
             last_text = last_msg["message"] if last_msg else "No messages"
 
             msg += (
-                f"{i}. 📱 {f"{client['phone'][:4]}****{client['phone'][-3:]}"}\n"
+                f"{i}. 📱 {masked_phone}\n"
                 f"{active_marker}"
-                f"{status_icon} Status: {convo['status']}\n"
+                f"{status_icon} Status: {convo.get('status')}\n"
+                f"{secondary_text}"
                 f"💬 Last: {last_text}\n"
                 f"CID: {convo['_id']}\n\n"
             )
@@ -177,8 +182,10 @@ def handle_agent_message(from_phone: str, text: str):
         msg = "🟢 Open Conversations:\n\n"
 
         for i, convo in enumerate(conversations, 1):
-            client = clients_collection.find_one({"_id": convo["client_id"]})
-            msg += f"{i}. 📱 {client['phone']}\n\n"
+           client = clients_collection.find_one({"_id": convo["client_id"]})
+           phone = client["phone"] if client else "Unknown"
+
+           msg += f"{i}. 📱 {phone}\n\n"
 
         send_whatsapp_message(from_phone, msg)
         return
@@ -203,6 +210,7 @@ def handle_agent_message(from_phone: str, text: str):
 
         for i, convo in enumerate(conversations, 1):
             client = clients_collection.find_one({"_id": convo["client_id"]})
+            phone = client["phone"] if client else "Unknown"
 
             last_msg = messages_collection.find_one(
                 {"conversation_id": convo["_id"]},
@@ -212,7 +220,7 @@ def handle_agent_message(from_phone: str, text: str):
             last_text = last_msg["message"] if last_msg else "No messages"
 
             msg += (
-                f"{i}. 📱 {client['phone']}\n"
+                f"{i}. 📱 {phone}\n"
                 f"🟢 Status: {convo['status']}\n"
                 f"💬 Last: {last_text}\n\n"
             )
@@ -250,10 +258,10 @@ def handle_agent_message(from_phone: str, text: str):
 
         convo = conversations_collection.find_one({"_id": active_cid})
         client = clients_collection.find_one({"_id": convo["client_id"]})
-
+        phone = client["phone"] if client else "Unknown"
         send_whatsapp_message(
             from_phone,
-            f"🔥 Active Chat:\n📱 {client['phone']}\nStatus: {convo['status']}"
+            f"🔥 Active Chat:\n📱 {phone}\nStatus: {convo['status']}"
         )
         return
     
@@ -275,7 +283,8 @@ def handle_agent_message(from_phone: str, text: str):
 
         conversations = list(conversations_collection.find(
             {
-                "assigned_to": user["name"]
+                "assigned_to": user["name"],
+                "status": {"$in": ["open", "in_progress"]}
             }
         ).sort("last_message_at", -1))
 
@@ -299,10 +308,11 @@ def handle_agent_message(from_phone: str, text: str):
         print(f"🔥 Active conversation set: {selected['_id']}")
 
         client = clients_collection.find_one({"_id": selected["client_id"]})
+        phone = client["phone"] if client else "Unknown"
 
         send_whatsapp_message(
             from_phone,
-            f"✅ Now chatting with {client['phone']}\n"
+            f"✅ Now chatting with {phone}\n"
             f"Status: {selected['status']}\n"
             f"Type your message..."
         )
@@ -316,80 +326,242 @@ def handle_agent_message(from_phone: str, text: str):
     # 2. If no CID → AUTO DETECT
     # -------------------------
     if not cid:
-        print("ℹ️ No CID found, using latest active conversation")
+        print("ℹ️ No CID found, resolving conversation...")
 
-        # ⭐ ADD THIS BLOCK HERE (AUTO SWITCH IF ONLY ONE CHAT)
+        # -------------------------
+        # GET ALL ACTIVE CONVERSATIONS
+        # -------------------------
         conversations = list(conversations_collection.find({
             "assigned_to": user["name"],
             "status": {"$in": ["open", "in_progress"]}
-        }))
+        }).sort("last_message_at", -1))
 
-        if len(conversations) == 1:
-            users_collection.update_one(
-                {"phone": from_phone},
-                {"$set": {"active_conversation": conversations[0]["_id"]}}
-            )
+        # -------------------------
+        # CASE 1: NO ACTIVE CONVERSATIONS
+        # -------------------------
+        # -------------------------
+        # CASE 1: NO ACTIVE CONVERSATIONS
+        # -------------------------
+        if not conversations:
+
+            # check if user has ANY conversations at all
+            all_conversations = list(conversations_collection.find({
+                "assigned_to": user["name"]
+            }))
+
+            if all_conversations:
+                send_whatsapp_message(
+                    from_phone,
+                    "❌ No active chats.\nUse /closed to view closed conversations"
+                )
+            else:
+                send_whatsapp_message(
+                    from_phone,
+                    "❌ No conversations found.\nUse /list to view all chats"
+                )
+
+            return
+
+        # -------------------------
+        # CASE 2: ONLY ONE CONVERSATION
+        # -------------------------
+        elif len(conversations) == 1:
             conversation = conversations[0]
+            print(f"🔥 Auto-selected single conversation: {conversation['_id']}")
 
+        # -------------------------
+        # CASE 3: MULTIPLE CONVERSATIONS
+        # -------------------------
         else:
-            # 1. Check if agent has active conversation
             active_cid = user.get("active_conversation")
 
             if active_cid:
                 conversation = conversations_collection.find_one({"_id": active_cid})
+
+                # ✅ VALIDATE ACTIVE CID
+                if (
+                    conversation
+                    and conversation.get("assigned_to") == user["name"]
+                    and conversation.get("status") in ["open", "in_progress"]
+                ):
+                    print(f"🔥 Using active conversation: {active_cid}")
+                else:
+                    conversation = conversations[0]
+                    print("⚠️ Active CID invalid, using latest")
+
             else:
-                # fallback → latest
-                conversation = conversations_collection.find_one(
-                    {
-                        "assigned_to": user["name"],
-                        "status": {"$in": ["open", "in_progress"]}
-                    },
-                    sort=[("last_message_at", -1)]
+                conversation = conversations[0]
+                print("🔥 Using latest conversation")
+
+                send_whatsapp_message(
+                    from_phone,
+                    "⚠️ Multiple chats found.\nAuto-selected latest.\nUse /list and switch <number> to change."
                 )
 
+        # -------------------------
+        # FINAL SAFETY CHECK
+        # -------------------------
         if not conversation:
-            print("❌ No active conversation found for agent")
+            send_whatsapp_message(
+                from_phone,
+                "❌ Failed to resolve conversation"
+            )
             return
 
         cid = conversation["_id"]
 
-        # 🔥 Auto-set active conversation (KEEP THIS)
+        # -------------------------
+        # AUTO-SET ACTIVE CONVERSATION
+        # -------------------------
         users_collection.update_one(
             {"phone": from_phone},
             {"$set": {"active_conversation": cid}}
         )
+
+    # -------------------------
+    # 3. FETCH FINAL CONVERSATION (IMPORTANT)
+    # -------------------------
+    conversation = conversations_collection.find_one({"_id": cid})
+
+    if not conversation:
+        send_whatsapp_message(from_phone, "❌ Conversation not found")
+        return
+    if conversation["status"] == "closed" and text.lower() not in ["/reopen"]:
+        send_whatsapp_message(
+            from_phone,
+            "⚠️ This conversation is closed. Use /reopen first."
+        )
+        return
+    # ==============================
+    # ROUTING (CLIENT → DEPARTMENT)
+    # ==============================
+
+    assigned_to = conversation.get("assigned_to")
+
+    needs_assignment = (not assigned_to) or (assigned_to == "Unassigned")
+
+    if needs_assignment:
+
+        text_lower = text.lower()
+
+        detected_departments = []
+
+        if "ai" in text_lower or "chatbot" in text_lower or "ml" in text_lower:
+            detected_departments.append("AI Development")
+
+        if "ui" in text_lower or "ux" in text_lower or "design" in text_lower:
+            detected_departments.append("UI/UX")
+
+        if "web" in text_lower or "website" in text_lower:
+            detected_departments.append("Web Development")
+
+        if "mobile" in text_lower or "app" in text_lower:
+            detected_departments.append("Mobile Development")
+
+        if not detected_departments:
+            detected_departments = ["Support"]
+
+        print(f"🧠 Detected (fallback): {detected_departments}")
+
+        # -------------------------
+        # PRIMARY ASSIGNMENT
+        # -------------------------
+        primary = detected_departments[0]
+        assign_department(conversation["_id"], primary)
+
+        # -------------------------
+        # SECONDARY STORAGE
+        # -------------------------
+        if len(detected_departments) > 1:
+            conversations_collection.update_one(
+                {"_id": conversation["_id"]},
+                {
+                    "$set": {
+                        "secondary_departments": detected_departments[1:]
+                    }
+                }
+            )
     # -------------------------
     # 3. Continue normal flow
     # -------------------------
-    conversation = conversations_collection.find_one({"_id": cid})
-    if not conversation:
-        print("❌ Conversation not found")
-        return
+    secondary = conversation.get("secondary_departments")
 
-    # ✅ Update AFTER validation
+    if secondary and not user.get("secondary_notified"):
+        send_whatsapp_message(
+            from_phone,
+            f"This request may also involve: {', '.join(secondary)}"
+        )
+
+        users_collection.update_one(
+            {"phone": from_phone},
+            {"$set": {"secondary_notified": True}}
+        )
+    # ✅ Update timestamp
     conversations_collection.update_one(
         {"_id": cid},
         {"$set": {"last_message_at": datetime.utcnow()}}
     )
+
     client_id = conversation["client_id"]
     client = clients_collection.find_one({"_id": client_id})
+
     if not client:
-        print("❌ Client not found")
+        send_whatsapp_message(from_phone, "❌ Client not found")
         return
 
     # 🔥 Clean text (remove CID if present)
     text = strip_cid(text)
 
     command, payload = parse_command(text)
+    print(f"DEBUG → command: {command}, payload: {payload}")
+    # -------------------------
+    # NORMAL MESSAGE (AGENT → CLIENT)
+    # -------------------------
+    if command == "MESSAGE":
 
+        msg = payload
+
+        if not msg or not msg.strip():
+            send_whatsapp_message(from_phone, "❌ Empty message")
+            return
+
+        # -------------------------
+        # SAVE MESSAGE TO DB (IMPORTANT)
+        # -------------------------
+        messages_collection.insert_one({
+            "conversation_id": cid,
+            "sender": "team",
+            "message": msg,
+            "timestamp": datetime.utcnow()
+        })
+
+        print(f"📤 Sending to client: {client['phone']} | CID: {cid}")
+
+        # -------------------------
+        # SEND TO CLIENT
+        # -------------------------
+        send_whatsapp_message(
+            client["phone"],
+            msg
+        )
+
+        # -------------------------
+        # CONFIRM TO AGENT
+        # -------------------------
+        send_whatsapp_message(
+            from_phone,
+            f"✅ Message delivered to {client['phone']}"
+        )
+
+        return
     # -------------------------
-    # TRANSFER DEPARTMENT
+    # ASSIGN (SUPPORT ONLY)
     # -------------------------
-    if text.lower().startswith("/transfer"):
+    if text.lower().startswith("/assign"):
         parts = text.split(maxsplit=1)
 
         if len(parts) < 2:
-            send_whatsapp_message(from_phone, "❌ Usage: /transfer <department>")
+            send_whatsapp_message(from_phone, "❌ Usage: /assign <department>")
             return
 
         new_department = parts[1].strip()
@@ -397,25 +569,92 @@ def handle_agent_message(from_phone: str, text: str):
         if not cid:
             send_whatsapp_message(from_phone, "❌ No active conversation")
             return
-
         # -------------------------
-        # GET CURRENT CONVERSATION
+        # ADD SAFETY CHECK HERE
         # -------------------------
-        conversation = conversations_collection.find_one({"_id": cid})
 
         if not conversation:
             send_whatsapp_message(from_phone, "❌ Conversation not found")
             return
 
-        old_department = conversation.get("department", "Unknown")
-        # ⭐ PREVENT SAME DEPARTMENT TRANSFER
-        if old_department == new_department:
-            send_whatsapp_message(from_phone, "⚠️ Already in this department")
+        if conversation["status"] == "closed":
+            send_whatsapp_message(from_phone, "❌ Cannot assign closed conversation")
+            return
+        # check if user is support
+        if user["department"] != "Support":
+            send_whatsapp_message(from_phone, "❌ Only Support can assign chats")
             return
 
-        # ⭐ OPTIONAL 4 (PREVENT SAME DEPARTMENT)
+        new_user = users_collection.find_one({"department": new_department})
+
+        if not new_user:
+            send_whatsapp_message(from_phone, f"❌ No agent found for {new_department}")
+            return
+
+        # update conversation
+        conversations_collection.update_one(
+            {"_id": cid},
+            {
+                "$set": {
+                    "department": new_department,
+                    "assigned_to": new_user["name"]
+                },
+                "$unset": {
+                    "secondary_departments": ""
+                }
+            }
+        )
+        users_collection.update_one(
+            {"phone": from_phone},
+            {"$unset": {"secondary_notified": ""}}
+        )
+        # notify support
+        send_whatsapp_message(
+            from_phone,
+            f"✅ Assigned to {new_department}"
+        )
+
+        # notify new agent
+        send_whatsapp_message(
+            new_user["phone"],
+            f"📩 New assigned chat\nClient: {client['phone']}"
+        )
+
+        return
+    # -------------------------
+    # TRANSFER DEPARTMENT
+    # -------------------------
+    if text.lower().startswith("/transfer"):
+        parts = text.split(maxsplit=1)
+
+        if len(parts) < 2:
+            send_whatsapp_message(from_phone, "Usage: /transfer <department>")
+            return
+
+        new_department = parts[1].strip()
+
+        if not cid:
+            send_whatsapp_message(from_phone, "No active conversation")
+            return
+
+        # -------------------------
+        # GET CURRENT CONVERSATION
+        # -------------------------
+
+        if not conversation:
+            send_whatsapp_message(from_phone, "Conversation not found")
+            return
+        if conversation["status"] == "closed":
+            send_whatsapp_message(from_phone, "❌ Cannot assign closed conversation")
+            return
+
+        old_department = conversation.get("department", "Unknown")
+
+        # -------------------------
+        # PREVENT SAME DEPARTMENT
+        # -------------------------
         if old_department == new_department:
-            send_whatsapp_message(from_phone, "⚠️ Already in this department")
+            send_whatsapp_message(from_phone, "Already in this department")
             return
 
         # -------------------------
@@ -424,11 +663,20 @@ def handle_agent_message(from_phone: str, text: str):
         new_user = users_collection.find_one({"department": new_department})
 
         if not new_user:
-            send_whatsapp_message(from_phone, f"❌ No agent found for {new_department}")
+            send_whatsapp_message(from_phone, f"No agent found for {new_department}")
             return
 
         # -------------------------
-        # ⭐ STEP 1: UPDATE CONVERSATION
+        # GET CLIENT
+        # -------------------------
+        client = clients_collection.find_one({"_id": conversation["client_id"]})
+
+        if not client:
+            send_whatsapp_message(from_phone, "Client not found")
+            return
+
+        # -------------------------
+        # UPDATE CONVERSATION
         # -------------------------
         conversations_collection.update_one(
             {"_id": cid},
@@ -436,20 +684,26 @@ def handle_agent_message(from_phone: str, text: str):
                 "$set": {
                     "department": new_department,
                     "assigned_to": new_user["name"]
+                },
+                "$unset": {
+                    "secondary_departments": ""
                 }
             }
         )
-
         # -------------------------
-        # ⭐ OPTIONAL: CLEAR ACTIVE FOR CURRENT AGENT
+        # CLEAR ACTIVE FOR CURRENT AGENT
         # -------------------------
         users_collection.update_one(
             {"phone": from_phone},
             {"$unset": {"active_conversation": ""}}
         )
-
+        
+        users_collection.update_one(
+            {"phone": from_phone},
+            {"$unset": {"secondary_notified": ""}}
+        )
         # -------------------------
-        # ⭐ OPTIONAL: SET ACTIVE FOR NEW AGENT
+        # SET ACTIVE FOR NEW AGENT
         # -------------------------
         users_collection.update_one(
             {"phone": new_user["phone"]},
@@ -457,7 +711,7 @@ def handle_agent_message(from_phone: str, text: str):
         )
 
         # -------------------------
-        # ⭐ GET LAST MESSAGE (ONLY ONCE)
+        # GET LAST MESSAGE
         # -------------------------
         last_msg = messages_collection.find_one(
             {"conversation_id": cid},
@@ -471,7 +725,7 @@ def handle_agent_message(from_phone: str, text: str):
         # -------------------------
         send_whatsapp_message(
             from_phone,
-            f"🔁 Transferred from {old_department} → {new_department}"
+            f"Transferred from {old_department} to {new_department}"
         )
 
         # -------------------------
@@ -479,11 +733,11 @@ def handle_agent_message(from_phone: str, text: str):
         # -------------------------
         send_whatsapp_message(
             new_user["phone"],
-            f"📩 New transferred chat\n"
+            f"New transferred chat\n"
             f"Client: {client['phone']}\n"
             f"From: {old_department}\n"
             f"To: {new_department}\n\n"
-            f"💬 Last message:\n{last_text}"
+            f"Last message:\n{last_text}"
         )
 
         # -------------------------
@@ -491,7 +745,7 @@ def handle_agent_message(from_phone: str, text: str):
         # -------------------------
         send_whatsapp_message(
             client["phone"],
-            f"🔄 Your request has been completed by {old_department} team.\n"
+            f"Your request has been completed by {old_department} team.\n"
             f"It is now being handled by our {new_department} team."
         )
 
@@ -535,106 +789,6 @@ def handle_agent_message(from_phone: str, text: str):
             )
         except Exception as e:
             print("⚠️ Client message failed (demo mode):", e)
-
-        return
-
-    # -------------------------
-    # TRANSFER
-    # -------------------------
-    if command == "TRANSFER":
-        if not payload:
-            print("❌ Transfer department missing")
-            return
-
-        dept_key = payload.upper()
-        if dept_key not in DEPARTMENT_MAP:
-            print("❌ Invalid department")
-            return
-
-        new_department = DEPARTMENT_MAP[dept_key]
-
-        new_user = users_collection.find_one({
-            "department": new_department
-        })
-
-        if not new_user:
-            print("❌ No user for department")
-            return
-
-        # update conversation
-        conversations_collection.update_one(
-            {"_id": cid},
-            {
-                "$set": {
-                    "assigned_to": new_user["name"],
-                    "status": "open"
-                }
-            }
-        )
-
-        # notify new team head
-        send_whatsapp_message(
-            new_user.get("phone"),
-            f"""📩 TRANSFERRED TASK
-
-[CID: {cid}]
-
-Client:
-(see dashboard for full context)
-"""
-        )
-
-        # notify client (YOUR REQUIREMENT)
-        send_whatsapp_message(
-            client["phone"],
-            f"Your request is now being handled by our {new_department} team."
-        )
-
-        return
-
-    # -------------------------
-    # NORMAL MESSAGE
-    # -------------------------
-    if conversation["status"] == "closed":
-        send_whatsapp_message(from_phone, "⚠️ Cannot reply, chat is closed")
-        return
-    if command == "MESSAGE":
-        msg = payload
-        # ✅ CORRECT CHECK (use cid, not user)
-        if not cid:
-            send_whatsapp_message(
-                from_phone,
-                "❌ No active chat. Use /list and switch <number>"
-            )
-            return
-
-        # ✅ EMPTY MESSAGE CHECK
-        if not msg or not msg.strip():
-            send_whatsapp_message(from_phone, "❌ Empty message")
-            return
-
-        # save message
-        messages_collection.insert_one({
-            "conversation_id": cid,
-            "sender": "team",
-            "message": msg,
-            "timestamp": datetime.utcnow()
-        })
-
-        # ⭐ ADD THIS LINE HERE
-        print(f"📤 Sending to client: {client['phone']} | CID: {cid}")
-
-        # send to client
-        send_whatsapp_message(
-            client["phone"],
-            msg
-        )
-
-        # confirmation to agent
-        send_whatsapp_message(
-            from_phone,
-            f"✅ Message delivered to {client['phone']}"
-        )
 
         return
 

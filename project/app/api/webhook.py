@@ -12,8 +12,12 @@ from datetime import datetime, timedelta
 import uuid
 import app.services.relay_service as relay_service
 from app.schemas.webhook_schema import WebhookPayload
-from app.services.gemini_service import classify_message
+# from app.services.gemini_service import classify_message
 from app.services.routing_service import assign_department
+# from app.services.gemini_service import classify_departments_llm
+from app.services.whatsapp_service import send_whatsapp_message
+from app.services.gemini_service import classify_departments
+
 
 router = APIRouter()
 
@@ -75,7 +79,6 @@ async def receive_message(request: Request):
         # Resolve client_id
         # ==============================
         if is_agent:
-            # 🔥 Let relay_service handle EVERYTHING
             relay_service.handle_agent_message(phone, text)
             return {"status": "agent message processed"}
 
@@ -93,7 +96,7 @@ async def receive_message(request: Request):
                 })
             else:
                 client_id = client["_id"]
-                    # ==============================
+            # ==============================
             # Conversation Handling
             # ==============================
             conversation = conversations_collection.find_one({
@@ -154,34 +157,91 @@ async def receive_message(request: Request):
             {"$set": {"last_message_at": datetime.utcnow()}}
         )
 
+
         # ==============================
         # AI Routing (ONLY for client)
         # ==============================
+
+        
+
         conversation = conversations_collection.find_one({"_id": conversation_id})
 
         assigned_to = conversation.get("assigned_to")
-
-        # Treat None OR "Unassigned" as not assigned
-        needs_assignment = (not assigned_to) or (assigned_to == "Unassigned")
+        needs_assignment = (
+            not assigned_to
+            or assigned_to == "Unassigned"
+            or conversation.get("department") == "Support"
+        )
 
         if not is_agent and needs_assignment:
 
-            # 🔧 TEMP RULE-BASED CLASSIFICATION (stable)
-            text_lower = text.lower()
+            # -------------------------
+            # LLM CLASSIFICATION (GROQ)
+            # -------------------------
+            detected_departments = classify_departments(text)
 
-            if "chatbot" in text_lower or "ai" in text_lower:
-                department = "AI Development"
-            elif "website" in text_lower or "web" in text_lower:
-                department = "Web Development"
-            else:
-                department = "General"
+            # -------------------------
+            # SAFETY NORMALIZATION
+            # -------------------------
+            if not isinstance(detected_departments, list):
+                detected_departments = ["Support"]
 
-            print(f"🧠 Detected Department: {department}")
+            if not detected_departments:
+                detected_departments = ["Support"]
 
-            assign_department(conversation_id, department)
+            # strip + clean values
+            detected_departments = [d.strip() for d in detected_departments]
+
+            print(f"🧠 LLM Detected: {detected_departments}")
+
+            # -------------------------
+            # PRIMARY ASSIGNMENT
+            # -------------------------
+            primary = detected_departments[0]
+            assign_department(conversation_id, primary)
+
+            # -------------------------
+            # NOTIFY AGENT ABOUT SECONDARY
+            # -------------------------
+            # -------------------------
+            # NOTIFY SECONDARY DEPARTMENTS (FIXED)
+            # -------------------------
+            if len(detected_departments) > 1:
+                for dept in detected_departments[1:]:
+
+                    secondary_user = users_collection.find_one({"department": dept})
+
+                    if secondary_user:
+                        send_whatsapp_message(
+                            secondary_user["phone"],
+                            f"""New collaborative request
+
+            Client: {conversation_id}
+            Primary: {primary}
+
+            You are added as secondary department.
+
+            Message:
+            {text}
+            """
+                        )
+
+            # -------------------------
+            # STORE SECONDARY
+            # -------------------------
+            if len(detected_departments) > 1:
+                conversations_collection.update_one(
+                    {"_id": conversation_id},
+                    {
+                        "$set": {
+                            "secondary_departments": detected_departments[1:]
+                        }
+                    }
+                )
 
         else:
             print("ℹ️ Skipping routing (agent or already assigned)")
+
 
         # ==============================
         # RELAY SYSTEM
